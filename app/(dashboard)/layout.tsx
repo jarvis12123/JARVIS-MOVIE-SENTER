@@ -6,7 +6,7 @@ import { DashboardShell } from "@/components/dashboard-shell";
 export const dynamic = "force-dynamic";
 
 export default async function DashboardLayout({
-  children
+  children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
@@ -14,22 +14,19 @@ export default async function DashboardLayout({
     ?.trim()
     .toLowerCase();
 
-  // Owner email must be configured.
   if (!ownerEmail) {
     redirect("/login");
   }
 
-  // Verify the authenticated Supabase user on the server.
   const supabase = await createSupabaseServerClient();
 
   const {
     data: { user },
-    error
+    error,
   } = await supabase.auth.getUser();
 
   const userEmail = user?.email?.trim().toLowerCase() ?? "";
 
-  // Only the configured owner can access the dashboard.
   if (error || !userEmail || userEmail !== ownerEmail) {
     redirect("/login");
   }
