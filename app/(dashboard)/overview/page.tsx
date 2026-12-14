@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getNexoraStatus } from "@/lib/nexora/server";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,7 @@ export default async function OverviewPage() {
 
   let movieCount = 0;
   let activeTaskCount = 0;
+
   let recentEvents: Array<{
     id: string;
     title: string;
@@ -53,7 +55,9 @@ export default async function OverviewPage() {
     ]);
 
     databaseConnected =
-      !movies.error && !tasks.error && !events.error;
+      !movies.error &&
+      !tasks.error &&
+      !events.error;
 
     if (!movies.error) {
       movieCount = movies.count ?? 0;
@@ -68,28 +72,51 @@ export default async function OverviewPage() {
     }
   }
 
+  // Read live NEXORA Worker status server-side
+  const nexora = await getNexoraStatus();
+
+  const whatsappLabel = nexora.whatsappConnected
+    ? "Connected"
+    : nexora.workerOnline
+      ? "Not connected"
+      : "Offline";
+
+  const workerLabel = nexora.workerOnline
+    ? "Online"
+    : "Offline";
+
   const stats = [
     {
       label: "MOVIES IN LIBRARY",
-      value: databaseConnected ? String(movieCount) : "—",
-      note: databaseConnected ? "Saved movie records" : "Database unavailable",
+      value: databaseConnected
+        ? String(movieCount)
+        : "—",
+      note: databaseConnected
+        ? "Saved movie records"
+        : "Database unavailable",
       icon: Clapperboard,
     },
     {
       label: "ACTIVE TASKS",
-      value: databaseConnected ? String(activeTaskCount) : "—",
+      value: databaseConnected
+        ? String(activeTaskCount)
+        : "—",
       note: "Queued and processing",
       icon: CloudDownload,
     },
     {
       label: "WHATSAPP WORKER",
-      value: "—",
-      note: "Live status integration pending",
+      value: whatsappLabel,
+      note: nexora.workerOnline
+        ? `NEXORA Worker ${workerLabel}`
+        : "Worker unavailable",
       icon: Bot,
     },
     {
       label: "SYSTEM HEALTH",
-      value: databaseConnected ? "OK" : "—",
+      value: databaseConnected
+        ? "OK"
+        : "Attention",
       note: databaseConnected
         ? "Database queries successful"
         : "Database check unavailable",
@@ -104,22 +131,30 @@ export default async function OverviewPage() {
           <div className="eyebrow">
             PERSONAL WORKSPACE / OVERVIEW
           </div>
+
           <h1>Your control center.</h1>
+
           <p>
-            Manage your movie library, tasks and connected services
-            from one workspace.
+            Manage your movie library, tasks and connected
+            services from one workspace.
           </p>
         </div>
 
-        <div className="date-chip">J.A.R.V.I.S. / 01</div>
+        <div className="date-chip">
+          J.A.R.V.I.S. / 01
+        </div>
       </section>
 
+      {/* Dashboard statistics */}
       <section className="stats-grid">
         {stats.map((stat) => {
           const Icon = stat.icon;
 
           return (
-            <article className="stat-card" key={stat.label}>
+            <article
+              className="stat-card"
+              key={stat.label}
+            >
               <div className="stat-top">
                 <span>{stat.label}</span>
                 <Icon size={19} />
@@ -137,13 +172,18 @@ export default async function OverviewPage() {
         })}
       </section>
 
+      {/* Workspace and connected services */}
       <section className="dashboard-grid">
         <article className="panel welcome-panel">
-          <div className="eyebrow">WORKSPACE</div>
+          <div className="eyebrow">
+            WORKSPACE
+          </div>
+
           <h2>Everything in one place.</h2>
+
           <p>
-            Your movie search, library, authorized media tasks
-            and WhatsApp worker controls.
+            Your movie search, library, authorized media
+            tasks and WhatsApp worker controls.
           </p>
 
           <div className="feature-list">
@@ -167,17 +207,23 @@ export default async function OverviewPage() {
         <article className="panel">
           <div className="panel-heading">
             <div>
-              <div className="eyebrow">CONNECTED SERVICES</div>
+              <div className="eyebrow">
+                CONNECTED SERVICES
+              </div>
+
               <h2>Infrastructure</h2>
             </div>
+
             <Activity size={19} />
           </div>
 
+          {/* Supabase */}
           <div className="service-row">
             <Database size={19} />
 
             <div>
               <strong>Supabase</strong>
+
               <span>
                 {databaseConnected
                   ? "Database queries successful"
@@ -186,35 +232,76 @@ export default async function OverviewPage() {
             </div>
 
             <span className="status-pill pending">
-              {databaseConnected ? "Connected" : "Pending"}
+              {databaseConnected
+                ? "Connected"
+                : "Pending"}
             </span>
           </div>
 
+          {/* NEXORA Worker */}
           <div className="service-row">
             <Server size={19} />
 
             <div>
               <strong>NEXORA Worker</strong>
-              <span>Live health check pending</span>
+
+              <span>
+                {nexora.workerOnline
+                  ? "Railway worker responding"
+                  : nexora.error ??
+                    "Worker status unavailable"}
+              </span>
             </div>
 
             <span className="status-pill pending">
-              Pending
+              {nexora.workerOnline
+                ? "Online"
+                : "Offline"}
+            </span>
+          </div>
+
+          {/* WhatsApp session */}
+          <div className="service-row">
+            <Bot size={19} />
+
+            <div>
+              <strong>WhatsApp Session</strong>
+
+              <span>
+                {nexora.whatsappConnected
+                  ? "Existing session connected"
+                  : `Session: ${nexora.sessionStatus}`}
+              </span>
+            </div>
+
+            <span className="status-pill pending">
+              {nexora.whatsappConnected
+                ? "Connected"
+                : "Not connected"}
             </span>
           </div>
         </article>
       </section>
 
+      {/* Recent activity */}
       <section className="panel activity-panel">
-        <div className="eyebrow">RECENT ACTIVITY</div>
+        <div className="eyebrow">
+          RECENT ACTIVITY
+        </div>
+
         <h2>Activity timeline</h2>
 
         {recentEvents.length === 0 ? (
-          <p>No activity events have been recorded yet.</p>
+          <p>
+            No activity events have been recorded yet.
+          </p>
         ) : (
           <div className="activity-list">
             {recentEvents.map((event) => (
-              <div className="activity-item" key={event.id}>
+              <div
+                className="activity-item"
+                key={event.id}
+              >
                 <span className="activity-dot" />
 
                 <div>
@@ -225,7 +312,9 @@ export default async function OverviewPage() {
                   )}
 
                   <small>
-                    {new Date(event.created_at).toLocaleString("en-LK")}
+                    {new Date(
+                      event.created_at
+                    ).toLocaleString("en-LK")}
                   </small>
                 </div>
               </div>
