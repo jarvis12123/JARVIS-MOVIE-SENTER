@@ -1,62 +1,42 @@
 
-"use client";
+import { redirect } from "next/navigation";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { DashboardShell } from "@/components/dashboard-shell";
 
-import { useState } from "react";
-import { Menu, Search, Bell } from "lucide-react";
-import { AppSidebar } from "@/components/app-sidebar";
-import { ThemeToggle } from "@/components/theme-toggle";
+export const dynamic = "force-dynamic";
 
-export default function DashboardLayout({
+export default async function DashboardLayout({
   children
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const ownerEmail = process.env.JARVIS_OWNER_EMAIL
+    ?.trim()
+    .toLowerCase();
+
+  // Owner email must be configured.
+  if (!ownerEmail) {
+    redirect("/login");
+  }
+
+  // Verify the authenticated Supabase user on the server.
+  const supabase = await createSupabaseServerClient();
+
+  const {
+    data: { user },
+    error
+  } = await supabase.auth.getUser();
+
+  const userEmail = user?.email?.trim().toLowerCase() ?? "";
+
+  // Only the configured owner can access the dashboard.
+  if (error || !userEmail || userEmail !== ownerEmail) {
+    redirect("/login");
+  }
 
   return (
-    <div className="app-shell">
-      <AppSidebar
-        open={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-      />
-
-      <div className="main-area">
-        <header className="topbar">
-          <button
-            className="icon-button mobile-menu"
-            onClick={() => setSidebarOpen(true)}
-            aria-label="Open navigation"
-          >
-            <Menu size={20} />
-          </button>
-
-          <div className="topbar-search">
-            <Search size={17} />
-            <span>Search workspace...</span>
-            <kbd>⌘ K</kbd>
-          </div>
-
-          <div className="topbar-actions">
-            <div className="system-status">
-              <span />
-              System online
-            </div>
-
-            <ThemeToggle />
-
-            <button
-              className="icon-button"
-              aria-label="Notifications"
-            >
-              <Bell size={18} />
-            </button>
-
-            <div className="avatar">J</div>
-          </div>
-        </header>
-
-        <main className="page-content">{children}</main>
-      </div>
-    </div>
+    <DashboardShell userEmail={userEmail}>
+      {children}
+    </DashboardShell>
   );
 }
