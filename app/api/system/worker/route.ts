@@ -1,9 +1,34 @@
 
 import { NextResponse } from "next/server";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  const ownerEmail = process.env.JARVIS_OWNER_EMAIL?.trim().toLowerCase();
+
+  if (!ownerEmail) {
+    return NextResponse.json(
+      { success: false, status: "not_configured" },
+      { status: 503 }
+    );
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.auth.getClaims();
+
+  const userEmail =
+    typeof data?.claims?.email === "string"
+      ? data.claims.email.toLowerCase()
+      : "";
+
+  if (error || !userEmail || userEmail !== ownerEmail) {
+    return NextResponse.json(
+      { success: false, status: "unauthorized" },
+      { status: 401 }
+    );
+  }
+
   const workerUrl = process.env.WORKER_API_URL;
 
   if (!workerUrl) {
@@ -31,12 +56,19 @@ export async function GET() {
 
     const data = await response.json();
 
-    return NextResponse.json({
-      success: true,
-      status: "healthy",
-      service: data.service ?? "NEXORA Worker",
-      timestamp: data.timestamp ?? null
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        status: "healthy",
+        service: data.service ?? "NEXORA Worker",
+        timestamp: data.timestamp ?? null
+      },
+      {
+        headers: {
+          "Cache-Control": "private, no-store"
+        }
+      }
+    );
   } catch {
     return NextResponse.json(
       { success: false, status: "unavailable" },
