@@ -50,6 +50,10 @@ export default function MovieDetailsPage() {
   const [savingLink, setSavingLink] = useState(false);
   const [qualityLinks, setQualityLinks] = useState<Array<{id:number;quality:string;media_url:string}>>([]);
   const [linkMessage, setLinkMessage] = useState("");
+  const [selectedQualityLinkIds, setSelectedQualityLinkIds] = useState<number[]>([]);
+  const [recipientJid, setRecipientJid] = useState("");
+  const [savingSendRequest, setSavingSendRequest] = useState(false);
+  const [sendRequestMessage, setSendRequestMessage] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -121,19 +125,60 @@ export default function MovieDetailsPage() {
       const response = await fetch("/api/movies/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(movie),
+        body: JSON.stringify({
+          sourceUrl: movie.sourceUrl,
+          year: movie.year,
+          rating: movie.rating,
+          runtime: movie.runtime,
+          posterUrl: movie.posterUrl,
+          imdbId: movie.imdbId,
+          genres: movie.genres,
+          cast: movie.cast,
+          directors: movie.directors,
+          countries: movie.countries,
+        }),
       });
       const data = await response.json();
       if (!response.ok || !data.success) throw new Error(data.message || "Movie save failed.");
       setMainId(data.movieId);
-      setSaveMessage(data.alreadySaved ? "Existing Main ID updated." : "Movie saved to your library.");
+      setSaveMessage(data.alreadySaved ? "Existing Main ID updated." : "Anonymous Main ID created.");
       const linksResponse = await fetch(`/api/movies/quality-links?movieId=${encodeURIComponent(data.movieId)}`, { cache: "no-store" });
       const linksData = await linksResponse.json();
-      if (linksResponse.ok && linksData.success) setQualityLinks(linksData.links || []);
+      if (linksResponse.ok && linksData.success) {
+        const loadedLinks = linksData.links || [];
+        setQualityLinks(loadedLinks);
+        setSelectedQualityLinkIds(loadedLinks.map((link: { id: number }) => link.id));
+      }
     } catch (e) {
       setSaveMessage(e instanceof Error ? e.message : "Movie save failed.");
     } finally {
       setSavingMovie(false);
+    }
+  }
+
+  async function saveSendRequest() {
+    if (!mainId || !recipientJid.trim() || selectedQualityLinkIds.length === 0) return;
+    setSavingSendRequest(true);
+    setSendRequestMessage("");
+    try {
+      const response = await fetch("/api/movies/quality-links/send-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          movieId: mainId,
+          recipientJid: recipientJid.trim(),
+          qualityLinkIds: selectedQualityLinkIds,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Send request save failed.");
+      }
+      setSendRequestMessage(data.message || "Request saved.");
+    } catch (e) {
+      setSendRequestMessage(e instanceof Error ? e.message : "Send request save failed.");
+    } finally {
+      setSavingSendRequest(false);
     }
   }
 
@@ -154,10 +199,12 @@ export default function MovieDetailsPage() {
       });
       const data = await response.json();
       if (!response.ok || !data.success) throw new Error(data.message || "Quality link save failed.");
-      setQualityLinks((current) => [
-        ...current.filter((item) => item.quality !== data.link.quality),
+      const nextLinks = [
+        ...qualityLinks.filter((item) => item.quality !== data.link.quality),
         data.link,
-      ].sort((a, b) => a.quality.localeCompare(b.quality)));
+      ].sort((a, b) => a.quality.localeCompare(b.quality));
+      setQualityLinks(nextLinks);
+      setSelectedQualityLinkIds(nextLinks.map((item) => item.id));
       setAuthorizedUrl("");
       setAuthorizedConfirmed(false);
       setLinkMessage("Authorized quality link saved.");
@@ -317,17 +364,17 @@ export default function MovieDetailsPage() {
         <div className="panel-heading">
           <div>
             <div className="eyebrow">SUPABASE MOVIE LIBRARY</div>
-            <h2>Main ID & Authorized Quality Links</h2>
+            <h2>Anonymous Main ID & Authorized Quality Links</h2>
           </div>
           <Save size={22} />
         </div>
         <p>
-          Save this movie once to create its Main ID. You can then add separate quality links
+          Create an anonymous Main ID. Movie names and source URLs are not saved. You can then add separate quality links
           only for media you own or are authorized to distribute.
         </p>
         <button type="button" className="library-submit" onClick={saveMovieToLibrary} disabled={savingMovie}>
           {savingMovie ? <Loader2 className="spin" size={17} /> : <Save size={17} />}
-          {savingMovie ? "Saving..." : mainId ? "Update saved movie" : "Save movie to library"}
+          {savingMovie ? "Saving..." : mainId ? "Update Main ID" : "Create Main ID"}
         </button>
         {saveMessage && <div className="library-message">{saveMessage}</div>}
         {mainId && (
@@ -379,6 +426,54 @@ export default function MovieDetailsPage() {
                 ))}
               </div>
             ) : <p>No authorized quality links saved yet.</p>}
+            <div className="library-form">
+              <h3>Select qualities for a saved request</h3>
+              <button
+                type="button"
+                className="library-submit"
+                disabled={qualityLinks.length === 0}
+                onClick={() => setSelectedQualityLinkIds(
+                  selectedQualityLinkIds.length === qualityLinks.length
+                    ? []
+                    : qualityLinks.map((item) => item.id)
+                )}
+              >
+                {selectedQualityLinkIds.length === qualityLinks.length ? "Deselect All" : "Select All"}
+              </button>
+              {qualityLinks.map((link) => (
+                <label className="library-checkbox-label" key={link.id}>
+                  <input
+                    type="checkbox"
+                    checked={selectedQualityLinkIds.includes(link.id)}
+                    onChange={(event) => setSelectedQualityLinkIds((current) =>
+                      event.target.checked
+                        ? [...current, link.id]
+                        : current.filter((id) => id !== link.id)
+                    )}
+                  />
+                  {link.quality} · Link ID {link.id}
+                </label>
+              ))}
+              <label htmlFor="recipient-jid">WhatsApp JID</label>
+              <input
+                id="recipient-jid"
+                type="text"
+                value={recipientJid}
+                onChange={(event) => setRecipientJid(event.target.value)}
+                placeholder="947XXXXXXXX@s.whatsapp.net"
+                maxLength={40}
+              />
+              <button
+                type="button"
+                className="library-submit"
+                onClick={saveSendRequest}
+                disabled={savingSendRequest || !recipientJid.trim() || selectedQualityLinkIds.length === 0}
+              >
+                {savingSendRequest ? "Saving request..." : "Send & Save Request"}
+              </button>
+              {sendRequestMessage && <div className="library-message">{sendRequestMessage}</div>}
+              <p>මෙය JID, තෝරාගත් quality IDs සහ quality labels Supabase වෙත Save කරයි. WhatsApp පණිවිඩයක් තවම යවන්නේ නැහැ.</p>
+            </div>
           </>
         )}
       </section>
