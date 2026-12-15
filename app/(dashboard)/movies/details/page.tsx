@@ -1,8 +1,9 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+
 import {
   ArrowLeft,
   Film,
@@ -14,7 +15,9 @@ import {
   MonitorPlay,
   Send,
   ExternalLink,
-  CheckCircle2
+  CheckCircle2,
+  AlertCircle,
+  RefreshCw,
 } from "lucide-react";
 
 type QualityLink = {
@@ -41,38 +44,145 @@ type MovieDetails = {
   sourceUrl: string;
 };
 
+type TaskStatus =
+  | "queued"
+  | "processing"
+  | "sent"
+  | "failed"
+  | "cancelled";
+
+type TaskResponse = {
+  id: string;
+  recipient: string;
+  qualities: string[];
+  status: TaskStatus;
+  createdAt: string;
+  updatedAt: string;
+  error: string | null;
+};
+
+const FINAL_STATUSES: TaskStatus[] = [
+  "sent",
+  "failed",
+  "cancelled",
+];
+
+const STATUS_LABELS: Record<TaskStatus, string> = {
+  queued: "QUEUED",
+  processing: "PROCESSING",
+  sent: "SENT",
+  failed: "FAILED",
+  cancelled: "CANCELLED",
+};
+
+function safeText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function safeStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+
+  return value.filter(
+    (item): item is string =>
+      typeof item === "string" && item.trim().length > 0
+  );
+}
+
+function safeQualityLinks(value: unknown): QualityLink[] {
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .filter(
+      (item): item is QualityLink =>
+        !!item &&
+        typeof item === "object" &&
+        typeof item.label === "string" &&
+        typeof item.url === "string"
+    )
+    .map((item) => ({
+      label: item.label.trim(),
+      url: item.url.trim(),
+    }))
+    .filter((item) => item.label.length > 0);
+}
+
+function formatDate(value: string): string {
+  if (!value) return "";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return "";
+
+  return date.toLocaleString();
+}
+
 export default function MovieDetailsPage() {
   const router = useRouter();
 
-  const [movie, setMovie] =
-    useState<MovieDetails | null>(null);
-
+  const [movie, setMovie] = useState<MovieDetails | null>(null);
   const [poster, setPoster] = useState("");
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const [recipientJid, setRecipientJid] =
-    useState("");
+  const [recipientJid, setRecipientJid] = useState("");
+  const [selectedQualities, setSelectedQualities] = useState<string[]>([]);
 
-  const [selectedQualities, setSelectedQualities] =
-    useState<string[]>([]);
-
-  const [creatingTask, setCreatingTask] =
-    useState(false);
-
-  const [taskMessage, setTaskMessage] =
-    useState("");
+  const [creatingTask, setCreatingTask] = useState(false);
+  const [taskMessage, setTaskMessage] = useState("");
 
   const [taskId, setTaskId] = useState("");
+  const [taskStatus, setTaskStatus] = useState<TaskStatus | "">("");
+  const [taskError, setTaskError] = useState("");
+  const [taskUpdatedAt, setTaskUpdatedAt] = useState("");
 
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [statusError, setStatusError] = useState("");
+
+  const availableQualities = useMemo(() => {
+    if (!movie) return [];
+
+    const source = movie.qualityLinks.length
+      ? movie.qualityLinks
+      : movie.qualities.map((label) => ({
+          label,
+          url: "",
+        }));
+
+    // The task API expects unique quality labels.
+    // Make duplicate labels distinguishable before submission.
+    const seen = new Map<string, number>();
+
+    return source.map((item) => {
+      const count = (seen.get(item.label) || 0) + 1;
+      seen.set(item.label, count);
+
+      return {
+        ...item,
+        selectionLabel:
+          count === 1
+            ? item.label
+            : `${item.label} (Option ${count})`,
+      };
+    });
+  }, [movie]);
+
+  const allSelected =
+    availableQualities.length > 0 &&
+    availableQualities.every((item) =>
+      selectedQualities.includes(item.selectionLabel)
+    );
+
+  // Load movie details.
   useEffect(() => {
     let active = true;
 
     async function loadDetails() {
       try {
-        const params = new URLSearchParams(
-          window.location.search
-        );
+        setLoading(true);
+        setError("");
+
+        const params = new URLSearchParams(window.location.search);
 
         const movieUrl = params.get("url") || "";
         const searchPoster = params.get("poster") || "";
@@ -88,41 +198,51 @@ export default function MovieDetailsPage() {
         const response = await fetch(
           `/api/movies/details?url=${encodeURIComponent(movieUrl)}`,
           {
-            cache: "no-store"
+            method: "GET",
+            cache: "no-store",
           }
         );
 
         const data = await response.json();
 
-        if (!response.ok || !data.success) {
+        if (!response.ok || !data.success || !data.movie) {
           throw new Error(
             data.message || "Could not load movie details."
           );
         }
 
-        if (active) {
-          const result = data.movie as MovieDetails;
+        if (!active) return;
 
-          setMovie({
-            ...result,
-            qualities: Array.isArray(result.qualities)
-              ? result.qualities
-              : [],
-            qualityLinks: Array.isArray(result.qualityLinks)
-              ? result.qualityLinks
-              : []
-          });
+        const result = data.movie;
 
-          setPoster(
-            searchPoster || result.posterUrl || ""
-          );
-        }
+        const normalizedMovie: MovieDetails = {
+          title: safeText(result.title),
+          year: safeText(result.year),
+          overview: safeText(result.overview),
+          rating: safeText(result.rating),
+          runtime: safeText(result.runtime),
+          ageRating: safeText(result.ageRating),
+          posterUrl: safeText(result.posterUrl),
+          imdbId: safeText(result.imdbId),
+          genres: safeStringArray(result.genres),
+          cast: safeStringArray(result.cast),
+          directors: safeStringArray(result.directors),
+          countries: safeStringArray(result.countries),
+          subtitleBy: safeText(result.subtitleBy),
+          qualities: safeStringArray(result.qualities),
+          qualityLinks: safeQualityLinks(result.qualityLinks),
+          sourceUrl: safeText(result.sourceUrl),
+        };
 
-      } catch (e) {
+        setMovie(normalizedMovie);
+        setPoster(
+          searchPoster || normalizedMovie.posterUrl || ""
+        );
+      } catch (err) {
         if (active) {
           setError(
-            e instanceof Error
-              ? e.message
+            err instanceof Error
+              ? err.message
               : "Details loading failed."
           );
         }
@@ -133,35 +253,35 @@ export default function MovieDetailsPage() {
       }
     }
 
-    loadDetails();
+    void loadDetails();
 
     return () => {
       active = false;
     };
   }, []);
 
-  function toggleQuality(label: string) {
+  // Toggle one quality.
+  const toggleQuality = useCallback((label: string) => {
     setSelectedQualities((current) =>
       current.includes(label)
         ? current.filter((item) => item !== label)
         : [...current, label]
     );
-  }
+  }, []);
 
+  // Select or deselect all qualities.
   function toggleAllQualities() {
-    if (!movie) return;
+    if (allSelected) {
+      setSelectedQualities([]);
+      return;
+    }
 
-    const all = movie.qualityLinks.length
-      ? movie.qualityLinks.map((item) => item.label)
-      : movie.qualities;
-
-    setSelectedQualities((current) =>
-      current.length === all.length
-        ? []
-        : [...all]
+    setSelectedQualities(
+      availableQualities.map((item) => item.selectionLabel)
     );
   }
 
+  // Create a delivery task.
   async function createDeliveryTask() {
     if (!movie) return;
 
@@ -184,62 +304,191 @@ export default function MovieDetailsPage() {
 
     setCreatingTask(true);
     setTaskMessage("");
+    setTaskError("");
+    setStatusError("");
     setTaskId("");
+    setTaskStatus("");
 
     try {
-      const response = await fetch(
-        "/api/movies/tasks",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json"
+      const response = await fetch("/api/movies/tasks", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          sourceUrl: movie.sourceUrl,
+          imdbId: movie.imdbId,
+          recipientJid: recipientJid.trim(),
+          selectedQualities,
+          details: {
+            year: movie.year,
+            overview: movie.overview,
+            rating: movie.rating,
+            runtime: movie.runtime,
+            ageRating: movie.ageRating,
+            posterUrl: movie.posterUrl,
+            genres: movie.genres,
+            cast: movie.cast,
+            directors: movie.directors,
+            countries: movie.countries,
+            subtitleBy: movie.subtitleBy,
           },
-          body: JSON.stringify({
-            sourceUrl: movie.sourceUrl,
-            imdbId: movie.imdbId,
-            recipientJid: recipientJid.trim(),
-            selectedQualities,
-            details: {
-              year: movie.year,
-              overview: movie.overview,
-              rating: movie.rating,
-              runtime: movie.runtime,
-              ageRating: movie.ageRating,
-              posterUrl: movie.posterUrl,
-              genres: movie.genres,
-              cast: movie.cast,
-              directors: movie.directors,
-              countries: movie.countries,
-              subtitleBy: movie.subtitleBy
-            }
-          })
-        }
-      );
+        }),
+      });
 
       const data = await response.json();
 
-      if (!response.ok || !data.success) {
+      if (!response.ok || !data.success || !data.task?.task_id) {
         throw new Error(
           data.message || "Could not create task."
         );
       }
 
       setTaskId(data.task.task_id);
+      setTaskStatus(data.task.status || "queued");
+      setTaskUpdatedAt(data.task.created_at || "");
+      setTaskMessage("Task එක Supabase වෙත සාර්ථකව Queue කළා.");
 
+    } catch (err) {
       setTaskMessage(
-        "Task එක Supabase වෙත Queue කළා. WhatsApp Worker delivery integration තවම සම්පූර්ණ කර නැහැ."
-      );
-
-    } catch (e) {
-      setTaskMessage(
-        e instanceof Error
-          ? e.message
+        err instanceof Error
+          ? err.message
           : "Task creation failed."
       );
     } finally {
       setCreatingTask(false);
     }
   }
+
+  // Read task status from the status API.
+  const checkTaskStatus = useCallback(async () => {
+    if (!taskId) return;
+
+    setCheckingStatus(true);
+    setStatusError("");
+
+    try {
+      const response = await fetch(
+        `/api/movies/tasks/${encodeURIComponent(taskId)}`,
+        {
+          method: "GET",
+          cache: "no-store",
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success || !data.task) {
+        throw new Error(
+          data.message || "Could not retrieve task status."
+        );
+      }
+
+      const task = data.task as TaskResponse;
+
+      const validStatuses: TaskStatus[] = [
+        "queued",
+        "processing",
+        "sent",
+        "failed",
+        "cancelled",
+      ];
+
+      if (!validStatuses.includes(task.status)) {
+        throw new Error("The server returned an unknown task status.");
+      }
+
+      setTaskStatus(task.status);
+      setTaskError(task.error || "");
+      setTaskUpdatedAt(task.updatedAt || "");
+    } catch (err) {
+      setStatusError(
+        err instanceof Error
+          ? err.message
+          : "Task status check failed."
+      );
+    } finally {
+      setCheckingStatus(false);
+    }
+  }, [taskId]);
+
+  // Poll every five seconds while task is not finished.
+  useEffect(() => {
+    if (!taskId) return;
+
+    let active = true;
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    async function poll() {
+      if (!active) return;
+
+      try {
+        const response = await fetch(
+          `/api/movies/tasks/${encodeURIComponent(taskId)}`,
+          {
+            method: "GET",
+            cache: "no-store",
+          }
+        );
+
+        const data = await response.json();
+
+        if (!active) return;
+
+        if (!response.ok || !data.success || !data.task) {
+          throw new Error(
+            data.message || "Could not retrieve task status."
+          );
+        }
+
+        const task = data.task as TaskResponse;
+
+        const validStatuses: TaskStatus[] = [
+          "queued",
+          "processing",
+          "sent",
+          "failed",
+          "cancelled",
+        ];
+
+        if (!validStatuses.includes(task.status)) {
+          throw new Error("Unknown task status.");
+        }
+
+        setTaskStatus(task.status);
+        setTaskError(task.error || "");
+        setTaskUpdatedAt(task.updatedAt || "");
+        setStatusError("");
+
+        if (FINAL_STATUSES.includes(task.status) && timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+      } catch (err) {
+        if (active) {
+          setStatusError(
+            err instanceof Error
+              ? err.message
+              : "Task status check failed."
+          );
+        }
+      }
+    }
+
+    void poll();
+
+    timer = setInterval(() => {
+      void poll();
+    }, 5000);
+
+    return () => {
+      active = false;
+
+      if (timer) {
+        clearInterval(timer);
+      }
+    };
+  }, [taskId]);
 
   if (loading) {
     return (
@@ -262,23 +511,15 @@ export default function MovieDetailsPage() {
         </button>
 
         <div className="movie-error">
+          <AlertCircle size={18} />
           {error || "Movie not found."}
         </div>
       </div>
     );
   }
 
-  const availableQualities =
-    movie.qualityLinks.length
-      ? movie.qualityLinks
-      : movie.qualities.map((label) => ({
-          label,
-          url: ""
-        }));
-
   return (
     <div className="page-stack movie-details-page">
-
       <button
         className="movie-back-button"
         onClick={() => router.push("/movies")}
@@ -290,18 +531,17 @@ export default function MovieDetailsPage() {
       {/* MOVIE INFORMATION */}
 
       <section className="panel movie-full-panel">
-
         <div className="eyebrow">
           MOVIE INFORMATION
         </div>
 
         <div className="movie-full-layout">
-
           <div className="movie-full-poster">
             {poster ? (
               <img
                 src={poster}
-                alt={movie.title}
+                alt={movie.title || "Movie poster"}
+                loading="lazy"
               />
             ) : (
               <Film size={50} />
@@ -309,18 +549,14 @@ export default function MovieDetailsPage() {
           </div>
 
           <div className="movie-full-content">
-
             <div className="eyebrow">
               CINESUBZ MOVIE REVIEW
             </div>
 
-            <h1>{movie.title}</h1>
+            <h1>{movie.title || "Untitled Movie"}</h1>
 
             <div className="movie-meta">
-
-              {movie.year && (
-                <span>{movie.year}</span>
-              )}
+              {movie.year && <span>{movie.year}</span>}
 
               {movie.rating && (
                 <span>
@@ -339,7 +575,6 @@ export default function MovieDetailsPage() {
               {movie.ageRating && (
                 <span>{movie.ageRating}</span>
               )}
-
             </div>
 
             {movie.overview && (
@@ -374,18 +609,14 @@ export default function MovieDetailsPage() {
               <div className="movie-full-info-row">
                 <Globe size={15} />
                 <strong>Country</strong>
-                <span>
-                  {movie.countries.join(", ")}
-                </span>
+                <span>{movie.countries.join(", ")}</span>
               </div>
             )}
 
             {movie.directors.length > 0 && (
               <div className="movie-full-info-row">
                 <strong>Director</strong>
-                <span>
-                  {movie.directors.join(", ")}
-                </span>
+                <span>{movie.directors.join(", ")}</span>
               </div>
             )}
 
@@ -412,7 +643,6 @@ export default function MovieDetailsPage() {
                 <span>{movie.subtitleBy}</span>
               </div>
             )}
-
           </div>
         </div>
       </section>
@@ -420,7 +650,6 @@ export default function MovieDetailsPage() {
       {/* QUALITY INFORMATION */}
 
       <section className="panel movie-quality-panel">
-
         <div className="panel-heading">
           <div>
             <div className="eyebrow">
@@ -436,33 +665,30 @@ export default function MovieDetailsPage() {
         {availableQualities.length > 0 ? (
           <>
             <p>
-              Quality options provided by Cinesubz.
-              Select the options you want to include in
-              the task.
+              Cinesubz වෙතින් ලැබුණු Quality options මෙහි
+              පෙන්වයි. අවශ්‍ය options තෝරන්න.
             </p>
 
             <div className="movie-quality-list">
-
               {availableQualities.map((quality, index) => (
                 <div
                   className="movie-quality-item"
-                  key={`${quality.label}-${index}`}
+                  key={`${quality.selectionLabel}-${index}`}
                 >
-
                   <label>
                     <input
                       type="checkbox"
                       checked={selectedQualities.includes(
-                        quality.label
+                        quality.selectionLabel
                       )}
                       onChange={() =>
-                        toggleQuality(quality.label)
+                        toggleQuality(quality.selectionLabel)
                       }
                     />
 
                     <Film size={17} />
 
-                    <strong>{quality.label}</strong>
+                    <strong>{quality.selectionLabel}</strong>
                   </label>
 
                   {quality.url && (
@@ -477,21 +703,19 @@ export default function MovieDetailsPage() {
                       Open
                     </a>
                   )}
-
                 </div>
               ))}
-
             </div>
 
-            <div className="library-form">
+            {/* TASK FORM */}
 
+            <div className="library-form">
               <button
                 type="button"
                 className="library-submit"
                 onClick={toggleAllQualities}
               >
-                {selectedQualities.length ===
-                  availableQualities.length
+                {allSelected
                   ? "Deselect All"
                   : "Select All Qualities"}
               </button>
@@ -509,6 +733,7 @@ export default function MovieDetailsPage() {
                 }
                 placeholder="947XXXXXXXX@s.whatsapp.net"
                 maxLength={40}
+                autoComplete="off"
               />
 
               <button
@@ -537,31 +762,114 @@ export default function MovieDetailsPage() {
                   {taskMessage}
                 </div>
               )}
-
-              {taskId && (
-                <div className="movie-full-info-row">
-                  <CheckCircle2 size={16} />
-                  <strong>Task ID</strong>
-                  <code>{taskId}</code>
-                </div>
-              )}
-
             </div>
 
-            <p>
-              මෙම අදියරේදී provider quality pages පමණක්
-              පෙන්වයි. Media file එකක් download කිරීමක්
-              හෝ WhatsApp වෙත upload කිරීමක් මෙයින්
-              සිදු නොවේ.
-            </p>
+            {/* TASK STATUS */}
 
+            {taskId && (
+              <div className="movie-task-status">
+                <div className="movie-task-status-heading">
+                  <strong>
+                    <CheckCircle2 size={18} />
+                    Delivery Task Status
+                  </strong>
+
+                  {taskStatus && (
+                    <span
+                      className={`task-status-badge ${taskStatus}`}
+                    >
+                      {STATUS_LABELS[taskStatus]}
+                    </span>
+                  )}
+                </div>
+
+                <div className="movie-task-id">
+                  Task ID: <code>{taskId}</code>
+                </div>
+
+                {taskStatus === "queued" && (
+                  <p>
+                    Task එක Queue එකේ රැඳී තිබෙනවා.
+                    Worker එක ලබාගන්නා තෙක් බලා සිටින්න.
+                  </p>
+                )}
+
+                {taskStatus === "processing" && (
+                  <p>
+                    Task එක Worker එක විසින් Process
+                    කරමින් පවතී.
+                  </p>
+                )}
+
+                {taskStatus === "sent" && (
+                  <p>
+                    Task එක සාර්ථකව අවසන් කර තිබෙනවා.
+                  </p>
+                )}
+
+                {taskStatus === "failed" && (
+                  <p>
+                    Task එක අසාර්ථකයි.
+                    {taskError ? ` ${taskError}` : ""}
+                  </p>
+                )}
+
+                {taskStatus === "cancelled" && (
+                  <p>
+                    Task එක අවලංගු කර තිබෙනවා.
+                  </p>
+                )}
+
+                {statusError && (
+                  <div className="movie-task-error">
+                    <AlertCircle size={16} />
+                    {statusError}
+                  </div>
+                )}
+
+                <div className="movie-task-footer">
+                  {taskUpdatedAt && (
+                    <small>
+                      Last updated: {formatDate(taskUpdatedAt)}
+                    </small>
+                  )}
+
+                  {!FINAL_STATUSES.includes(taskStatus as TaskStatus) && (
+                    <span>
+                      Auto refresh: 5 seconds
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  className="movie-task-refresh"
+                  onClick={() => void checkTaskStatus()}
+                  disabled={checkingStatus}
+                >
+                  {checkingStatus ? (
+                    <Loader2 className="spin" size={15} />
+                  ) : (
+                    <RefreshCw size={15} />
+                  )}
+
+                  Refresh Status
+                </button>
+              </div>
+            )}
+
+            <p className="movie-quality-notice">
+              මෙම අදියරේදී provider quality pages සහ Task
+              Status පමණක් කළමනාකරණය කරයි. Media file එකක්
+              download කිරීමක් හෝ WhatsApp වෙත upload කිරීමක්
+              තවම සිදු නොවේ.
+            </p>
           </>
         ) : (
           <div className="movie-quality-empty">
             Quality information is not available.
           </div>
         )}
-
       </section>
     </div>
   );
