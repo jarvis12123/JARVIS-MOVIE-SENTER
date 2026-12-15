@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { requireMovieOwner } from "@/lib/cinesubz/server";
+import { isCinesubzMovieUrl, requireMovieOwner } from "@/lib/cinesubz/server";
 
 export const dynamic = "force-dynamic";
 
-const JID = /^[0-9]{5,20}@(s\.whatsapp\.net|g\.us|lid)$/;
+const JID = /^([0-9]{5,20})(?::[0-9]{1,5})?@(s\.whatsapp\.net|g\.us|lid)$/;
 const QUALITY = /^[\p{L}\p{N} ._+()•-]{1,120}$/u;
 
 function cleanString(value: unknown, max = 500): string | null {
@@ -17,13 +17,23 @@ export async function POST(request: NextRequest) {
     await requireMovieOwner();
     const body = await request.json() as Record<string, unknown>;
     const sourceUrl = cleanString(body.sourceUrl, 4000);
-    const recipientJid = cleanString(body.recipientJid, 40);
+    const rawRecipientJid = cleanString(body.recipientJid, 40);
+    // Baileys may expose device-qualified JIDs (number:device@s.whatsapp.net).
+    // Store the canonical user/group JID without the device suffix.
+    const jidMatch = rawRecipientJid?.match(JID);
+    const recipientJid = jidMatch ? `${jidMatch[1]}@${jidMatch[2]}` : null;
     const rawQualities = Array.isArray(body.selectedQualities) ? body.selectedQualities : [];
     const selectedQualities = [...new Set(rawQualities.map((item) => cleanString(item, 120)).filter((item): item is string => !!item && QUALITY.test(item)))];
     const detailsInput = body.details && typeof body.details === "object" ? body.details as Record<string, unknown> : {};
 
-    if (!sourceUrl || !/^https:\/\//i.test(sourceUrl) || !recipientJid || !JID.test(recipientJid) || !selectedQualities.length || selectedQualities.length !== rawQualities.length || selectedQualities.length > 20) {
-      return NextResponse.json({ success: false, message: "Valid source reference, WhatsApp JID and quality selections are required." }, { status: 400 });
+    if (!sourceUrl || !isCinesubzMovieUrl(sourceUrl)) {
+      return NextResponse.json({ success: false, message: "Movie source reference is missing or invalid. Reload the movie details page and try again." }, { status: 400 });
+    }
+    if (!recipientJid) {
+      return NextResponse.json({ success: false, message: "WhatsApp JID is invalid. Use a number like 947XXXXXXXX@s.whatsapp.net." }, { status: 400 });
+    }
+    if (!selectedQualities.length || selectedQualities.length !== rawQualities.length || selectedQualities.length > 20) {
+      return NextResponse.json({ success: false, message: "Select at least one valid quality." }, { status: 400 });
     }
 
     // Persist only a one-way reference hash. Never store movie title or provider URL.
