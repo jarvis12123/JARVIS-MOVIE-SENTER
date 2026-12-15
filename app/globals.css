@@ -1367,3 +1367,22 @@ a {
     padding: 18px;
   }
 }
+
+
+/* Authorized quality-link controls */
+.library-checkbox-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 1.5;
+}
+.library-checkbox-label input {
+  width: auto;
+  min-width: 16px;
+  margin-top: 4px;
+}
+.movie-quality-item a {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+}
