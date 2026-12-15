@@ -17,7 +17,10 @@ export async function GET(request: NextRequest) {
 
     if (query.length < 2 || query.length > 100) {
       return NextResponse.json(
-        { success: false, message: "Enter a valid movie search." },
+        {
+          success: false,
+          message: "Enter a valid movie search."
+        },
         { status: 400 }
       );
     }
@@ -39,20 +42,30 @@ export async function GET(request: NextRequest) {
 
     const movies = rawMovies
       .slice(0, 10)
-      .flatMap((raw, index) => {
-        if (!raw || typeof raw !== "object") return [];
+      .flatMap((raw) => {
+        if (
+          !raw ||
+          typeof raw !== "object" ||
+          Array.isArray(raw)
+        ) {
+          return [];
+        }
 
         const item = raw as Record<string, unknown>;
-        const title = String(item.title || "").trim();
-        const sourceUrl = String(item.url || "").trim();
 
-        if (!title || !isMovieUrl(sourceUrl)) return [];
+        const title = stringValue(item.title);
+        const sourceUrl = stringValue(item.url);
+
+        if (!title || !isMovieUrl(sourceUrl)) {
+          return [];
+        }
 
         return [{
           id: sourceUrl,
           title,
-          year: String(item.year || ""),
-          rating: String(item.rating || ""),
+          year: stringValue(item.year),
+          rating: stringValue(item.rating),
+          badge: stringValue(item.badge),
           posterUrl: safePoster(item.image),
           sourceUrl
         }];
@@ -62,25 +75,46 @@ export async function GET(request: NextRequest) {
       success: true,
       movies
     });
+
   } catch (error) {
     const message =
-      error instanceof Error ? error.message : "Search failed.";
+      error instanceof Error
+        ? error.message
+        : "Search failed.";
 
-    const status = message === "Unauthorized." ? 401 : 500;
+    const status =
+      message === "Unauthorized." ? 401 : 500;
 
     return NextResponse.json(
-      { success: false, message },
+      {
+        success: false,
+        message
+      },
       { status }
     );
   }
 }
 
-function isMovieUrl(value: string) {
+function stringValue(value: unknown): string {
+  if (
+    typeof value === "string" ||
+    typeof value === "number"
+  ) {
+    return String(value).trim().slice(0, 300);
+  }
+
+  return "";
+}
+
+function isMovieUrl(value: string): boolean {
   try {
     const url = new URL(value);
+
     return (
       url.protocol === "https:" &&
-      url.hostname.replace(/^www\./, "") === "cinesubz.net" &&
+      url.hostname
+        .toLowerCase()
+        .replace(/^www\./, "") === "cinesubz.net" &&
       !url.username &&
       !url.password &&
       !url.port &&
@@ -96,8 +130,10 @@ function safePoster(value: unknown): string {
 
   try {
     const url = new URL(value);
-    if (url.protocol !== "https:") return "";
-    return url.toString();
+
+    return url.protocol === "https:"
+      ? url.toString()
+      : "";
   } catch {
     return "";
   }
