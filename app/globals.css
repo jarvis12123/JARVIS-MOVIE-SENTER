@@ -1386,3 +1386,58 @@ a {
   align-items: center;
   margin-left: auto;
 }
+
+.movie-task-status {
+  margin-top: 18px;
+  padding: 18px;
+  border: 1px solid rgba(0, 220, 255, 0.25);
+  border-radius: 14px;
+  background: rgba(0, 180, 220, 0.06);
+}
+
+.movie-task-status-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.task-status-badge {
+  padding: 6px 11px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  background: rgba(150, 150, 150, 0.15);
+}
+
+.task-status-badge.queued {
+  color: #eab308;
+}
+
+.task-status-badge.processing {
+  color: #06b6d4;
+}
+
+.task-status-badge.sent {
+  color: #22c55e;
+}
+
+.task-status-badge.failed,
+.task-status-badge.cancelled {
+  color: #ef4444;
+}
+
+.movie-task-id {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+.movie-task-status p {
+  margin: 12px 0;
+}
+
+.movie-task-status small {
+  color: var(--muted, #999);
+}
