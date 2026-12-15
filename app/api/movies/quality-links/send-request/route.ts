@@ -49,7 +49,7 @@ export async function POST(request: NextRequest) {
 
     const { data: links, error: linksError } = await supabase
       .from("jarvis_movie_quality_links")
-      .select("id,quality")
+      .select("id,quality,media_url")
       .eq("movie_id", movieId)
       .eq("user_id", user.id)
       .in("id", qualityLinkIds);
@@ -66,16 +66,22 @@ export async function POST(request: NextRequest) {
         recipient_jid: recipientJid,
         selected_qualities: links.map((link) => link.quality),
         quality_link_ids: links.map((link) => link.id),
-        status: "saved",
+        quality_links_snapshot: links.map((link) => ({
+          quality_link_id: link.id,
+          quality: link.quality,
+          media_url: link.media_url,
+        })),
+        status: "queued",
       })
-      .select("id,movie_id,recipient_jid,selected_qualities,quality_link_ids,status,created_at")
+      .select("id,movie_id,recipient_jid,selected_qualities,quality_link_ids,quality_links_snapshot,status,created_at")
       .single();
     if (saveError) throw saveError;
 
     return NextResponse.json({
       success: true,
       request: saved,
-      message: "Request saved in Supabase. No WhatsApp message was sent.",
+      taskId: saved.id,
+      message: "Task queued in Supabase. WhatsApp delivery requires the Railway worker send endpoint to be connected.",
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not save send request.";
