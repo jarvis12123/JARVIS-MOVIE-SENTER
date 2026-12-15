@@ -114,7 +114,12 @@ export default function MovieDetailsPage() {
   }
 
   async function createDeliveryTask() {
-    if (!movie || !recipientJid.trim() || selectedQualities.length === 0) return;
+    if (!movie) return;
+    if (!movie.sourceUrl) {
+      setTaskMessage("Movie source reference is missing. Go back to Movie Search and reopen the details page.");
+      return;
+    }
+    if (!recipientJid.trim() || selectedQualities.length === 0) return;
     setCreatingTask(true);
     setTaskMessage("");
     setTaskId("");
