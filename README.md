@@ -23,3 +23,12 @@ Set these in Vercel Project Settings → Environment Variables. Never put server
 ## Manual GitHub update
 
 Upload the files from this ZIP to the existing repository, preserving their folder paths, then commit and push from your GitHub account. Do not upload `node_modules`.
+
+
+## Automatic WhatsApp Task Queue
+
+The movie details page now lets the user select provider-reported quality labels directly and create a Supabase task with one **Send to WhatsApp** action. The previous manual Main ID / authorized quality-link editor is removed from this page.
+
+Apply `supabase/migrations/202612150002_create_movie_delivery_tasks.sql` in the Supabase SQL Editor before deploying. Tasks are stored in `jarvis_movie_delivery_tasks` with an auto-generated UUID `task_id`, recipient JID, selected quality labels, a SHA-256 reference hash, and a title-free details JSON object. The original provider URL and movie title are not stored.
+
+The task is queued only. Actual WhatsApp delivery is not implemented until a verified send endpoint is added to the existing Railway worker. The task contains provider-reported quality labels and review/metadata only; it does not download or redistribute movie files.
