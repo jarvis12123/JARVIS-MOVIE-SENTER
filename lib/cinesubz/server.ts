@@ -1,4 +1,3 @@
-
 import "server-only";
 
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -29,8 +28,10 @@ export async function requireMovieOwner() {
   }
 }
 
+type CinesubzEndpoint = "search" | "info" | "download";
+
 export async function cinesubzRequest(
-  endpoint: "search" | "info",
+  endpoint: CinesubzEndpoint,
   params: Record<string, string>
 ) {
   if (!API_KEY) {
@@ -42,7 +43,14 @@ export async function cinesubzRequest(
   );
 
   for (const [key, value] of Object.entries(params)) {
-    url.searchParams.set(key, value);
+    // The download endpoint expects the provider URL encoded
+    // before URLSearchParams applies its own encoding.
+    url.searchParams.set(
+      key,
+      endpoint === "download" && key === "url"
+        ? encodeURIComponent(value)
+        : value
+    );
   }
 
   url.searchParams.set("api_key", API_KEY);
@@ -51,7 +59,7 @@ export async function cinesubzRequest(
     method: "GET",
     headers: { Accept: "application/json" },
     cache: "no-store",
-    signal: AbortSignal.timeout(20000)
+    signal: AbortSignal.timeout(30000)
   });
 
   if (!response.ok) {
@@ -92,6 +100,23 @@ export function isCinesubzMovieUrl(value: string) {
       !url.password &&
       !url.port &&
       url.pathname.startsWith("/movies/")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isCinesubzQualityUrl(value: string) {
+  try {
+    const url = new URL(value);
+
+    return (
+      url.protocol === "https:" &&
+      url.hostname.replace(/^www\./, "") === "cinesubz.net" &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      url.pathname.startsWith("/zt-links/")
     );
   } catch {
     return false;
