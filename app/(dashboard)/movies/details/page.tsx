@@ -174,7 +174,7 @@ export default function MovieDetailsPage() {
       if (!response.ok || !data.success) {
         throw new Error(data.message || "Send request save failed.");
       }
-      setSendRequestMessage(data.message || "Request saved.");
+      setSendRequestMessage(`Task #${data.taskId} created. ${data.message || "Queued."}`);
     } catch (e) {
       setSendRequestMessage(e instanceof Error ? e.message : "Send request save failed.");
     } finally {
@@ -469,10 +469,10 @@ export default function MovieDetailsPage() {
                 onClick={saveSendRequest}
                 disabled={savingSendRequest || !recipientJid.trim() || selectedQualityLinkIds.length === 0}
               >
-                {savingSendRequest ? "Saving request..." : "Send & Save Request"}
+                {savingSendRequest ? "Creating task..." : "Send to WhatsApp"}
               </button>
               {sendRequestMessage && <div className="library-message">{sendRequestMessage}</div>}
-              <p>මෙය JID, තෝරාගත් quality IDs සහ quality labels Supabase වෙත Save කරයි. WhatsApp පණිවිඩයක් තවම යවන්නේ නැහැ.</p>
+              <p>මෙය තෝරාගත් authorized quality links, ඒවායේ URLs, JID සහ Task ID එක Supabase වෙත ස්වයංක්‍රීයව queue කරයි. Railway Worker Send API එක සම්බන්ධ කළ පසු පමණක් WhatsApp delivery සිදුවේ.</p>
             </div>
           </>
         )}
