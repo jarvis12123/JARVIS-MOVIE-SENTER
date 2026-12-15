@@ -4,28 +4,33 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { requireMovieOwner } from "@/lib/cinesubz/server";
 
 export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
+export const revalidate = 0;
 
-const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const NO_STORE = {
-  "Cache-Control": "private, no-store",
+type RouteContext = {
+  params: Promise<{
+    taskId: string;
+  }>;
 };
 
 export async function GET(
-  request: NextRequest,
-  context: { params: Promise<{ taskId: string }> }
+  _request: NextRequest,
+  context: RouteContext
 ) {
   try {
     await requireMovieOwner();
 
     const { taskId } = await context.params;
 
-    if (!UUID.test(taskId)) {
+    const uuidPattern =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    if (!uuidPattern.test(taskId)) {
       return NextResponse.json(
-        { success: false, message: "Invalid Task ID." },
-        { status: 400, headers: NO_STORE }
+        {
+          success: false,
+          message: "Invalid task ID."
+        },
+        { status: 400 }
       );
     }
 
@@ -33,13 +38,16 @@ export async function GET(
 
     const {
       data: { user },
-      error: authError,
+      error: authError
     } = await supabase.auth.getUser();
 
     if (authError || !user) {
       return NextResponse.json(
-        { success: false, message: "Unauthorized." },
-        { status: 401, headers: NO_STORE }
+        {
+          success: false,
+          message: "Unauthorized."
+        },
+        { status: 401 }
       );
     }
 
@@ -58,12 +66,25 @@ export async function GET(
       .eq("user_id", user.id)
       .maybeSingle();
 
-    if (error) throw error;
+    if (error) {
+      console.error("Task status query failed:", error);
+
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Could not retrieve task status."
+        },
+        { status: 500 }
+      );
+    }
 
     if (!task) {
       return NextResponse.json(
-        { success: false, message: "Task not found." },
-        { status: 404, headers: NO_STORE }
+        {
+          success: false,
+          message: "Task not found."
+        },
+        { status: 404 }
       );
     }
 
@@ -71,31 +92,43 @@ export async function GET(
       {
         success: true,
         task: {
-          id: task.task_id,
-          recipient: task.recipient_jid,
-          qualities: task.selected_qualities,
+          taskId: task.task_id,
+          recipientJid: task.recipient_jid,
+          selectedQualities: task.selected_qualities,
           status: task.status,
           createdAt: task.created_at,
           updatedAt: task.updated_at,
-          error: task.error_message,
-        },
+          error: task.error_message
+        }
       },
       {
         status: 200,
-        headers: NO_STORE,
+        headers: {
+          "Cache-Control": "private, no-store, max-age=0"
+        }
       }
     );
   } catch (error) {
     const message =
       error instanceof Error
         ? error.message
-        : "Could not load task status.";
+        : "Could not retrieve task status.";
 
-    const status = message === "Unauthorized." ? 401 : 500;
+    const unauthorized = message === "Unauthorized.";
 
     return NextResponse.json(
-      { success: false, message },
-      { status, headers: NO_STORE }
+      {
+        success: false,
+        message: unauthorized
+          ? "Unauthorized."
+          : "Task status request failed."
+      },
+      {
+        status: unauthorized ? 401 : 500,
+        headers: {
+          "Cache-Control": "no-store"
+        }
+      }
     );
   }
 }
