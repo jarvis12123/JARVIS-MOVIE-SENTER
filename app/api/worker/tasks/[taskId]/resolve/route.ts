@@ -51,7 +51,6 @@ function isUuid(value: string): boolean {
 
 function authorized(request: NextRequest): boolean {
   const expected = process.env.WORKER_API_TOKEN;
-
   const authorization = request.headers.get("authorization");
 
   if (!expected || !authorization) {
@@ -100,7 +99,6 @@ function getDownloadLinks(
   body: RecordData
 ): RecordData[] {
   const root = record(body.data);
-
   const info = record(root.data);
 
   const source =
@@ -186,9 +184,10 @@ export async function POST(
       );
     }
 
-    // 3. Load task using server-side Supabase credentials.
+    // 3. Create Supabase admin client.
     const supabase = createSupabaseAdminClient();
 
+    // 4. Retrieve task.
     const { data: taskData, error } = await supabase
       .from("jarvis_movie_delivery_tasks")
       .select(
@@ -206,14 +205,35 @@ export async function POST(
       .in("status", ["processing", "sending"])
       .maybeSingle();
 
+    // IMPORTANT:
+    // Log database diagnostics without exposing them to the client.
     if (error) {
+      console.error(
+        "[Movie Worker] Supabase task lookup failed:",
+        {
+          taskId,
+          workerId,
+          code: error.code,
+          message: error.message,
+          details: error.details,
+          hint: error.hint
+        }
+      );
+
       throw new Error("Could not retrieve delivery task.");
     }
 
-    // Explicit type prevents the TypeScript 'never' error.
     const task = taskData as unknown as WorkerTask | null;
 
     if (!task) {
+      console.warn(
+        "[Movie Worker] Task not found or worker assignment mismatch.",
+        {
+          taskId,
+          workerId
+        }
+      );
+
       return NextResponse.json(
         {
           success: false,
@@ -223,7 +243,7 @@ export async function POST(
       );
     }
 
-    // 4. Validate stored movie URL.
+    // 5. Validate stored movie URL.
     if (
       !task.source_url ||
       !isCinesubzMovieUrl(task.source_url)
@@ -237,7 +257,7 @@ export async function POST(
       );
     }
 
-    // 5. Validate selected qualities.
+    // 6. Validate selected qualities.
     if (
       !Array.isArray(task.selected_qualities) ||
       task.selected_qualities.length === 0 ||
@@ -268,7 +288,7 @@ export async function POST(
       );
     }
 
-    // 6. Fetch movie information from Cinesubz.
+    // 7. Fetch movie information from Cinesubz.
     const infoResponse = await cinesubzRequest("info", {
       url: task.source_url
     });
@@ -276,12 +296,17 @@ export async function POST(
     const available = getDownloadLinks(infoResponse);
 
     if (!available.length) {
+      console.error(
+        "[Movie Worker] No quality links returned by provider.",
+        { taskId }
+      );
+
       throw new Error(
         "No quality links are available for this movie."
       );
     }
 
-    // 7. Match selected qualities and resolve temporary links.
+    // 8. Resolve selected qualities.
     const resolved: Array<{
       quality: string;
       fileName: string;
@@ -295,6 +320,14 @@ export async function POST(
       );
 
       if (!match) {
+        console.error(
+          "[Movie Worker] Selected quality was not found.",
+          {
+            taskId,
+            quality: label
+          }
+        );
+
         throw new Error(
           `Selected quality unavailable: ${label}`
         );
@@ -325,7 +358,6 @@ export async function POST(
       }
 
       const direct = getDirectLink(downloadResponse);
-
       const directUrl = safeString(direct?.url);
 
       if (!direct || !validDirectUrl(directUrl)) {
@@ -344,8 +376,7 @@ export async function POST(
       });
     }
 
-    // 8. Return temporary URLs only to the authenticated worker.
-    // Never store or log these signed URLs.
+    // 9. Return temporary URLs to the authenticated worker only.
     return NextResponse.json(
       {
         success: true,
@@ -361,7 +392,9 @@ export async function POST(
         }
       }
     );
+
   } catch (error) {
+    // Do not log provider URLs, API keys or signed download URLs.
     const message =
       error instanceof Error
         ? error.message
