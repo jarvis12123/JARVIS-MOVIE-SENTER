@@ -1,5 +1,6 @@
 
 import { NextRequest, NextResponse } from "next/server";
+
 import {
   cinesubzRequest,
   isCinesubzMovieUrl,
@@ -10,20 +11,26 @@ export const dynamic = "force-dynamic";
 
 type RecordData = Record<string, unknown>;
 
+type QualityLink = {
+  label: string;
+  url: string;
+};
+
 function record(value: unknown): RecordData {
-  if (
+  return (
     value &&
     typeof value === "object" &&
     !Array.isArray(value)
-  ) {
-    return value as RecordData;
-  }
-
-  return {};
+  )
+    ? value as RecordData
+    : {};
 }
 
 function stringValue(value: unknown): string {
-  if (typeof value === "string" || typeof value === "number") {
+  if (
+    typeof value === "string" ||
+    typeof value === "number"
+  ) {
     return String(value).trim();
   }
 
@@ -49,11 +56,14 @@ function getGenres(value: unknown): string[] {
 
   return value
     .map((item) => {
-      if (typeof item === "string") return item;
+      if (typeof item === "string") {
+        return item;
+      }
 
       return stringValue(record(item).name);
     })
-    .filter(Boolean);
+    .filter(Boolean)
+    .slice(0, 30);
 }
 
 function getCast(value: unknown): string[] {
@@ -61,11 +71,15 @@ function getCast(value: unknown): string[] {
 
   return value
     .map((person) => {
-      if (typeof person === "string") return person;
+      if (typeof person === "string") {
+        return person;
+      }
 
       const item = record(person);
 
-      return stringValue(item.name || item.actor);
+      return stringValue(
+        item.name || item.actor
+      );
     })
     .filter(Boolean)
     .slice(0, 30);
@@ -77,10 +91,14 @@ function getDirectors(info: RecordData): string[] {
   if (Array.isArray(value)) {
     return value
       .map((item) => {
-        if (typeof item === "string") return item;
+        if (typeof item === "string") {
+          return item;
+        }
+
         return stringValue(record(item).name);
       })
-      .filter(Boolean);
+      .filter(Boolean)
+      .slice(0, 20);
   }
 
   const director = stringValue(value);
@@ -88,17 +106,33 @@ function getDirectors(info: RecordData): string[] {
   return director ? [director] : [];
 }
 
-function getQualities(root: RecordData, info: RecordData) {
+function getQualityLinks(
+  root: RecordData,
+  info: RecordData
+): QualityLink[] {
+
   const records: RecordData[] = [];
   const visited = new Set<RecordData>();
 
-  function collect(item: RecordData, depth: number) {
-    if (visited.has(item) || depth > 3) return;
+  function collect(
+    item: RecordData,
+    depth: number
+  ) {
+    if (
+      visited.has(item) ||
+      depth > 3
+    ) {
+      return;
+    }
 
     visited.add(item);
     records.push(item);
 
-    for (const key of ["data", "result", "info"]) {
+    for (const key of [
+      "data",
+      "result",
+      "info"
+    ]) {
       const nested = record(item[key]);
 
       if (Object.keys(nested).length) {
@@ -119,54 +153,70 @@ function getQualities(root: RecordData, info: RecordData) {
       "downloads"
     ]) {
       if (Array.isArray(item[key])) {
-        rawLinks.push(...(item[key] as unknown[]));
+        rawLinks.push(
+          ...(item[key] as unknown[])
+        );
       }
     }
   }
 
-  const qualities = rawLinks
-    .map((raw) => {
-      const item = record(raw);
+  const byUrl = new Map<string, QualityLink>();
 
-      const url = stringValue(
-        item.link || item.url || item.href
-      );
+  for (const raw of rawLinks) {
+    const item = record(raw);
 
-      const label = stringValue(
-        item.info ||
-        item.quality ||
-        item.label ||
-        item.name
-      );
+    const rawUrl = stringValue(
+      item.link ||
+      item.url ||
+      item.href
+    );
 
-      if (!url || !label) return null;
+    const label = stringValue(
+      item.info ||
+      item.quality ||
+      item.label ||
+      item.name
+    );
 
-      try {
-        const parsed = new URL(url);
+    if (!rawUrl || !label) continue;
 
-        const hostname = parsed.hostname
-          .toLowerCase()
-          .replace(/^www\./, "");
+    try {
+      const parsed = new URL(rawUrl);
 
-        if (
-          parsed.protocol !== "https:" ||
-          hostname !== "cinesubz.net" ||
-          !parsed.pathname.startsWith("/")
-        ) {
-          return null;
-        }
+      const hostname = parsed.hostname
+        .toLowerCase()
+        .replace(/^www\./, "");
 
-        return label.slice(0, 100);
-      } catch {
-        return null;
+      if (
+        parsed.protocol !== "https:" ||
+        hostname !== "cinesubz.net" ||
+        parsed.username ||
+        parsed.password ||
+        parsed.port
+      ) {
+        continue;
       }
-    })
-    .filter((item): item is string => Boolean(item));
 
-  return [...new Set(qualities)].slice(0, 20);
+      const normalizedUrl = parsed.toString();
+
+      if (!byUrl.has(normalizedUrl)) {
+        byUrl.set(normalizedUrl, {
+          label: label.slice(0, 120),
+          url: normalizedUrl
+        });
+      }
+
+    } catch {
+      // Ignore malformed provider URLs.
+    }
+  }
+
+  return [...byUrl.values()].slice(0, 20);
 }
 
-export async function GET(request: NextRequest) {
+export async function GET(
+  request: NextRequest
+) {
   try {
     await requireMovieOwner();
 
@@ -183,9 +233,12 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const body = await cinesubzRequest("info", {
-      url: movieUrl
-    });
+    const body = await cinesubzRequest(
+      "info",
+      {
+        url: movieUrl
+      }
+    );
 
     const root = record(body);
     const data = record(root.data);
@@ -208,37 +261,65 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const duration = stringValue(info.duration);
-
-    const qualities = getQualities(root, info);
+    const qualityLinks = getQualityLinks(
+      root,
+      info
+    );
 
     const movie = {
       title,
+
       year: stringValue(info.year),
+
       overview: stringValue(
-        info.description || info.overview
+        info.description ||
+        info.overview
       ),
+
       rating: stringValue(info.rating),
-      runtime: duration,
+
+      runtime: stringValue(info.duration),
+
       ageRating: stringValue(
         info.ageRating ||
         info.certification ||
         info.contentRating
       ),
+
       posterUrl: safePoster(
         info.poster || info.image
       ),
-      imdbId: stringValue(info.imdbId || info.imdb_id),
+
+      imdbId: stringValue(
+        info.imdbId ||
+        info.imdb_id
+      ),
+
       genres: getGenres(info.genres),
+
       cast: getCast(info.cast),
+
       directors: getDirectors(info),
+
       countries: Array.isArray(info.countries)
-        ? info.countries.map(stringValue).filter(Boolean)
+        ? info.countries
+            .map(stringValue)
+            .filter(Boolean)
+            .slice(0, 20)
         : stringValue(info.country)
           ? [stringValue(info.country)]
           : [],
+
       subtitleBy: stringValue(info.subtitleBy),
-      qualities,
+
+      // Existing UI compatibility
+      qualities: qualityLinks.map(
+        (item) => item.label
+      ),
+
+      // New field containing quality-page URLs
+      qualityLinks,
+
       sourceUrl: movieUrl
     };
 
@@ -246,6 +327,7 @@ export async function GET(request: NextRequest) {
       success: true,
       movie
     });
+
   } catch (error) {
     const message =
       error instanceof Error
