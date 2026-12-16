@@ -1,18 +1,39 @@
 
 import { getNexoraStatus } from "@/lib/nexora/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { MainWorkerControls } from "@/components/main-worker-controls";
+
 import {
   Activity,
   Bot,
   Clock3,
   Database,
   Server,
-  Wifi,
+  Wifi
 } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
 export default async function BotPage() {
   const status = await getNexoraStatus();
+
+  let mainWorkerControl = null;
+
+  try {
+    const admin = createSupabaseAdminClient();
+
+    const { data } = await admin
+      .from("jarvis_main_worker_control")
+      .select(
+        "worker_status,stop_requested,lease_owner,active_run_id,lease_expires_at,last_heartbeat_at"
+      )
+      .eq("id", 1)
+      .maybeSingle();
+
+    mainWorkerControl = data;
+  } catch (error) {
+    console.error("Main Worker status unavailable:", error);
+  }
 
   const connectionLabel = status.whatsappConnected
     ? "Connected"
@@ -29,25 +50,47 @@ export default async function BotPage() {
           </div>
           <h1>WhatsApp Bot</h1>
           <p>
-            Monitor the existing NEXORA WhatsApp
-            connection and saved session.
+            Monitor WhatsApp session and control
+            the JARVIS Main Worker.
           </p>
         </div>
-
-        <div className="date-chip">NEXORA / LIVE</div>
+        <div className="date-chip">J.A.R.V.I.S. / LIVE</div>
       </div>
+
+      <section className="panel">
+        <div className="panel-heading">
+          <div>
+            <div className="eyebrow">
+              MAIN BOT CONTROL
+            </div>
+            <h2>JARVIS Main Worker</h2>
+          </div>
+          <Activity size={21} />
+        </div>
+
+        {mainWorkerControl ? (
+          <MainWorkerControls
+            control={mainWorkerControl}
+          />
+        ) : (
+          <p>
+            Main Worker control status is unavailable.
+            Check the server environment and Supabase.
+          </p>
+        )}
+      </section>
 
       <section className="stats-grid">
         <article className="stat-card">
           <div className="stat-top">
-            <span>WORKER STATUS</span>
+            <span>NEXORA WORKER</span>
             <Server size={19} />
           </div>
           <strong className="stat-value">
             {status.workerOnline ? "Online" : "Offline"}
           </strong>
           <span className="stat-note">
-            NEXORA Railway Worker
+            Pairing and session generator
           </span>
         </article>
 
@@ -86,7 +129,7 @@ export default async function BotPage() {
             {status.activeMode}
           </strong>
           <span className="stat-note">
-            Worker operating mode
+            NEXORA operating mode
           </span>
         </article>
       </section>
@@ -112,11 +155,7 @@ export default async function BotPage() {
                 : status.error ?? "Worker unavailable"}
             </span>
           </div>
-          <span
-            className={`status-pill ${
-              status.workerOnline ? "success" : "pending"
-            }`}
-          >
+          <span className="status-pill pending">
             {status.workerOnline ? "Online" : "Offline"}
           </span>
         </div>
@@ -127,11 +166,7 @@ export default async function BotPage() {
             <strong>WhatsApp Connection</strong>
             <span>{connectionLabel}</span>
           </div>
-          <span
-            className={`status-pill ${
-              status.whatsappConnected ? "success" : "pending"
-            }`}
-          >
+          <span className="status-pill pending">
             {status.whatsappConnected
               ? "Connected"
               : "Unavailable"}
@@ -167,9 +202,10 @@ export default async function BotPage() {
         <div className="eyebrow">SESSION PROTECTION</div>
         <h2>Existing session preserved</h2>
         <p>
-          Pairing, authentication storage and WhatsApp
-          connection remain managed by NEXORA Railway
-          Worker. This dashboard only reads status.
+          WhatsApp pairing and authentication storage
+          remain managed by NEXORA Railway Worker.
+          Main Worker shutdown does not delete saved
+          WhatsApp authentication records.
         </p>
       </section>
     </div>
